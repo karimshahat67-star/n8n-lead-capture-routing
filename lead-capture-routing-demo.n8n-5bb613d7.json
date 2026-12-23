@@ -1,0 +1,978 @@
+{
+  "name": "Lead Capture and Routing Demo",
+  "nodes": [
+    {
+      "id": "18c95bf1-151d-46e8-b749-0fe0603eb119",
+      "name": "New Lead Form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.7,
+      "position": [
+        0,
+        40
+      ],
+      "parameters": {
+        "formTitle": "Get a Free Quote",
+        "formDescription": "Leave your details and our team will contact you shortly.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Full Name",
+              "fieldName": "name",
+              "fieldType": "text",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Email",
+              "fieldName": "email",
+              "fieldType": "email"
+            },
+            {
+              "fieldLabel": "Phone",
+              "fieldName": "phone",
+              "fieldType": "text"
+            },
+            {
+              "fieldLabel": "Company",
+              "fieldName": "company",
+              "fieldType": "text"
+            },
+            {
+              "fieldLabel": "How can we help?",
+              "fieldName": "message",
+              "fieldType": "textarea"
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "options": {
+          "appendAttribution": false,
+          "path": "lead-form",
+          "buttonLabel": "Send",
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "Thank you! A team member will contact you soon."
+            }
+          }
+        }
+      },
+      "webhookId": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "b015812e-b597-4abb-8b6c-40b765d0690b",
+      "name": "Normalize Lead Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        140
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "leadId",
+              "name": "leadId",
+              "type": "string",
+              "value": "={{ 'LEAD-' + $now.toFormat('yyyyMMdd-HHmmss') + '-' + $execution.id }}"
+            },
+            {
+              "id": "receivedAt",
+              "name": "receivedAt",
+              "type": "string",
+              "value": "={{ $now.toFormat('yyyy-MM-dd HH:mm') }}"
+            },
+            {
+              "id": "name",
+              "name": "name",
+              "type": "string",
+              "value": "={{ String($json.body?.name ?? $json.name ?? '').trim() }}"
+            },
+            {
+              "id": "email",
+              "name": "email",
+              "type": "string",
+              "value": "={{ String($json.body?.email ?? $json.email ?? '').trim().toLowerCase() }}"
+            },
+            {
+              "id": "phone",
+              "name": "phone",
+              "type": "string",
+              "value": "={{ String($json.body?.phone ?? $json.phone ?? '').trim() }}"
+            },
+            {
+              "id": "company",
+              "name": "company",
+              "type": "string",
+              "value": "={{ String($json.body?.company ?? $json.company ?? '').trim() }}"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "type": "string",
+              "value": "={{ String($json.body?.message ?? $json.message ?? '').trim() }}"
+            },
+            {
+              "id": "source",
+              "name": "source",
+              "type": "string",
+              "value": "={{ $json.body ? ($json.body.source || 'Webhook') : 'Website Form' }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1c6426ff-c9d0-40ce-83c1-5c5316e2a1a4",
+      "name": "Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-capture",
+        "responseMode": "onReceived",
+        "options": {
+          "responseData": "{\"status\":\"received\"}"
+        }
+      },
+      "webhookId": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "id": "243ebaf9-2984-4f00-8f3d-a3eb9d224faf",
+      "name": "Check Required Fields",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        560,
+        140
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "valid",
+              "leftValue": "={{ $json.name !== '' && ($json.email !== '' || $json.phone !== '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d5d6dbd1-4908-40b0-8cfe-dc671aa35ad7",
+      "name": "Assign Sales Rep (Round Robin)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        840,
+        140
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Replace with your real team. Leads are shared equally, one after another.\n// TEST SETUP: all three reps point to one test inbox (+rep1/+rep2/+rep3).\nconst TEAM = [\n  { name: 'Sales Rep 1', email: 'sales.rep1@example.com' },\n  { name: 'Sales Rep 2', email: 'sales.rep2@example.com' },\n  { name: 'Sales Rep 3', email: 'sales.rep3@example.com' },\n];\n\n// The pointer is saved between runs (production executions only).\nconst state = $getWorkflowStaticData('global');\nlet next = Number.isInteger(state.nextRepIndex) ? state.nextRepIndex % TEAM.length : 0;\n\nconst out = $input.all().map((item, i) => {\n  const rep = TEAM[next];\n  next = (next + 1) % TEAM.length;\n  return {\n    json: { ...item.json, assignedTo: rep.name, assignedEmail: rep.email, status: 'New' },\n    pairedItem: { item: i },\n  };\n});\n\nstate.nextRepIndex = next;\nreturn out;"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "858bfc25-8bc0-4585-876b-29dd4518705c",
+      "name": "Prepare Error Record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1080,
+        660
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "loggedAt",
+              "name": "loggedAt",
+              "type": "string",
+              "value": "={{ $now.toFormat('yyyy-MM-dd HH:mm') }}"
+            },
+            {
+              "id": "failedStep",
+              "name": "failedStep",
+              "type": "string",
+              "value": "={{ $prevNode.name }}"
+            },
+            {
+              "id": "errorMessage",
+              "name": "errorMessage",
+              "type": "string",
+              "value": "={{ typeof $json.error === 'string' ? $json.error : ($json.error?.message || ($prevNode.name === 'Check Required Fields' ? 'Missing name or contact details (email / phone)' : 'Unknown error')) }}"
+            },
+            {
+              "id": "leadId",
+              "name": "leadId",
+              "type": "string",
+              "value": "={{ $('Normalize Lead Data').item.json.leadId }}"
+            },
+            {
+              "id": "name",
+              "name": "name",
+              "type": "string",
+              "value": "={{ $('Normalize Lead Data').item.json.name }}"
+            },
+            {
+              "id": "email",
+              "name": "email",
+              "type": "string",
+              "value": "={{ $('Normalize Lead Data').item.json.email }}"
+            },
+            {
+              "id": "phone",
+              "name": "phone",
+              "type": "string",
+              "value": "={{ $('Normalize Lead Data').item.json.phone }}"
+            },
+            {
+              "id": "source",
+              "name": "source",
+              "type": "string",
+              "value": "={{ $('Normalize Lead Data').item.json.source }}"
+            },
+            {
+              "id": "rawLead",
+              "name": "rawLead",
+              "type": "string",
+              "value": "={{ JSON.stringify($('Normalize Lead Data').item.json) }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f1b92233-3f49-4c3a-af81-2032898bff05",
+      "name": "Email Assigned Sales Rep",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1420,
+        40
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Assign Sales Rep (Round Robin)').item.json.assignedEmail }}",
+        "subject": "={{ 'New lead assigned to you: ' + $('Assign Sales Rep (Round Robin)').item.json.name }}",
+        "emailType": "html",
+        "message": "={{ '<h3>New lead for you</h3>' + '<p><b>Name:</b> ' + $('Assign Sales Rep (Round Robin)').item.json.name + '<br><b>Email:</b> ' + $('Assign Sales Rep (Round Robin)').item.json.email + '<br><b>Phone:</b> ' + $('Assign Sales Rep (Round Robin)').item.json.phone + '<br><b>Company:</b> ' + $('Assign Sales Rep (Round Robin)').item.json.company + '<br><b>Source:</b> ' + $('Assign Sales Rep (Round Robin)').item.json.source + '</p><p><b>Message:</b><br>' + $('Assign Sales Rep (Round Robin)').item.json.message + '</p><p>Lead ID: ' + $('Assign Sales Rep (Round Robin)').item.json.leadId + '</p>' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "webhookId": "00000000-0000-4000-8000-000000000003",
+      "credentials": {}
+    },
+    {
+      "id": "8b6d6cef-3582-42d5-8f47-5a083e1cd784",
+      "name": "Alert Sales Manager on Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        1420,
+        240
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sales-leads"
+        },
+        "messageType": "text",
+        "text": "={{ ':rocket: *New lead* from ' + $('Assign Sales Rep (Round Robin)').item.json.source + '\\n*' + $('Assign Sales Rep (Round Robin)').item.json.name + '* (' + ($('Assign Sales Rep (Round Robin)').item.json.company || 'no company') + ')\\nEmail: ' + ($('Assign Sales Rep (Round Robin)').item.json.email || '-') + ' | Phone: ' + ($('Assign Sales Rep (Round Robin)').item.json.phone || '-') + '\\nAssigned to: *' + $('Assign Sales Rep (Round Robin)').item.json.assignedTo + '*' }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "webhookId": "00000000-0000-4000-8000-000000000004",
+      "disabled": true
+    },
+    {
+      "id": "605bfd15-1f5c-4db1-8187-9125e55e68ab",
+      "name": "Email Admin About Failed Lead",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1400,
+        740
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "owner@example.com",
+        "subject": "={{ '⚠️ Lead needs attention: ' + ($json.name || 'unknown') + ' (' + $json.failedStep + ')' }}",
+        "emailType": "html",
+        "message": "={{ '<h3>A lead could not be fully processed</h3><p><b>Failed step:</b> ' + $json.failedStep + '<br><b>Error:</b> ' + $json.errorMessage + '</p><p><b>Name:</b> ' + $json.name + '<br><b>Email:</b> ' + $json.email + '<br><b>Phone:</b> ' + $json.phone + '<br><b>Source:</b> ' + $json.source + '<br><b>Lead ID:</b> ' + $json.leadId + '</p><p>The lead was saved in the Errors sheet so it is not lost.</p>' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "webhookId": "00000000-0000-4000-8000-000000000005",
+      "credentials": {}
+    },
+    {
+      "id": "877eac53-5838-4a29-8556-f107f9351dd7",
+      "name": "On Unexpected Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        620
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ddca64e2-55fb-42bd-9bf2-ec7ca320bac8",
+      "name": "Email Admin About Workflow Crash",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        260,
+        620
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "owner@example.com",
+        "subject": "={{ '🚨 Workflow crashed: ' + $json.workflow.name }}",
+        "emailType": "html",
+        "message": "={{ '<h3>The lead workflow stopped unexpectedly</h3><p><b>Last step:</b> ' + $json.execution.lastNodeExecuted + '<br><b>Error:</b> ' + ($json.execution.error?.message || 'unknown') + '</p><p>Open the execution to recover the lead data: ' + $json.execution.url + '</p>' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "webhookId": "00000000-0000-4000-8000-000000000006",
+      "credentials": {}
+    },
+    {
+      "id": "343f05ed-36eb-4ee1-aabd-ec018c708dc7",
+      "name": "Note 0 - Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -580,
+        -160
+      ],
+      "parameters": {
+        "content": "# 🎯 Lead Capture & Routing\n\nEvery new lead, from a **web form** or any **webhook** (website, ads, CRM, Zapier...), is:\n\n1. Cleaned into one standard format\n2. Checked for name + email or phone\n3. Assigned to the next sales rep (**round robin**, equal share)\n4. Saved in **Google Sheets**\n5. Sent to the rep by email + the manager on **Slack**\n\n**Zero lost leads:** any failure is written to an *Errors* sheet and the admin gets an email.\n\n### Setup\n- Connect Google Sheets, Gmail and Slack credentials\n- Pick your spreadsheet (tabs: *Leads*, *Errors*)\n- Put your team in the round-robin node\n- Set the admin email",
+        "color": 1,
+        "width": 460,
+        "height": 820
+      }
+    },
+    {
+      "id": "b199731c-3608-4f8f-8a83-8c7cc3be9539",
+      "name": "Note 1 - Capture",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -160
+      ],
+      "parameters": {
+        "content": "## 1 · Capture\nTwo entry points: a hosted **form** and a **webhook** (POST JSON: name, email, phone, company, message, source).\nBoth are cleaned into the same fields.",
+        "color": 7,
+        "width": 520,
+        "height": 560
+      }
+    },
+    {
+      "id": "22cf31f2-cc5d-4613-9640-b76967ad03a9",
+      "name": "Note 2 - Validate",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        500,
+        -160
+      ],
+      "parameters": {
+        "content": "## 2 · Validate\nNeeds a name + an email or phone.\nInvalid leads go to the error path, never dropped.",
+        "color": 3,
+        "width": 260,
+        "height": 560
+      }
+    },
+    {
+      "id": "3bb5adf7-41cb-458f-b602-e9bd79c269b5",
+      "name": "Note 3 - Route and Save",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        800,
+        -160
+      ],
+      "parameters": {
+        "content": "## 3 · Route & save\nAssigns the next sales rep in turn (equal share), then adds the lead to the **Leads** tab in Google Sheets.",
+        "color": 4,
+        "width": 500,
+        "height": 560
+      }
+    },
+    {
+      "id": "5a3f46e4-5fd7-4c07-a9f0-d51886308678",
+      "name": "Note 4 - Notify",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        -160
+      ],
+      "parameters": {
+        "content": "## 4 · Notify\nThe assigned rep gets the lead by email.\nThe manager gets a Slack alert.",
+        "color": 5,
+        "width": 320,
+        "height": 560
+      }
+    },
+    {
+      "id": "432053d8-c17e-46bb-94b0-4762a84fda4f",
+      "name": "Note 5 - Error Handling",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        800,
+        440
+      ],
+      "parameters": {
+        "content": "## 5 · Error handling\nAny failed step lands here with the step name and the error message.\nThe lead is saved in the **Errors** tab and the admin gets an email, so no lead is ever lost.",
+        "color": 2,
+        "width": 860,
+        "height": 440
+      }
+    },
+    {
+      "id": "30a7e9fd-bed1-42f0-a610-b0f6260c6a87",
+      "name": "Note 6 - Safety Net",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        440
+      ],
+      "parameters": {
+        "content": "## 6 · Safety net\nIf the workflow itself crashes, the admin gets an email with the execution link to recover the lead.",
+        "color": 2,
+        "width": 520,
+        "height": 340
+      }
+    },
+    {
+      "id": "263396d5-bf25-4556-b628-76c073a18711",
+      "name": "Save Lead to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1080,
+        140
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Lead ID",
+              "id": "Lead ID",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Received At",
+              "id": "Received At",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Name",
+              "id": "Name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Email",
+              "id": "Email",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Phone",
+              "id": "Phone",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Company",
+              "id": "Company",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Message",
+              "id": "Message",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Source",
+              "id": "Source",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Assigned To",
+              "id": "Assigned To",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Status",
+              "id": "Status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Assigned To": "={{ $json.assignedTo }}",
+            "Company": "={{ $json.company }}",
+            "Email": "={{ $json.email }}",
+            "Lead ID": "={{ $json.leadId }}",
+            "Message": "={{ $json.message }}",
+            "Name": "={{ $json.name }}",
+            "Phone": "={{ $json.phone }}",
+            "Received At": "={{ $json.receivedAt }}",
+            "Source": "={{ $json.source }}",
+            "Status": "={{ $json.status }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "cachedResultName": "Lead Capture Demo",
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "append",
+        "options": {
+          "cellFormat": "RAW"
+        },
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {}
+    },
+    {
+      "id": "cd093839-72c3-4b71-ab42-a769d2ca9b6d",
+      "name": "Log Failed Lead to Errors Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1400,
+        580
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Logged At",
+              "id": "Logged At",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Lead ID",
+              "id": "Lead ID",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Name",
+              "id": "Name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Email",
+              "id": "Email",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Phone",
+              "id": "Phone",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Source",
+              "id": "Source",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Failed Step",
+              "id": "Failed Step",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Error Message",
+              "id": "Error Message",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Raw Lead",
+              "id": "Raw Lead",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Email": "={{ $json.email }}",
+            "Error Message": "={{ $json.errorMessage }}",
+            "Failed Step": "={{ $json.failedStep }}",
+            "Lead ID": "={{ $json.leadId }}",
+            "Logged At": "={{ $json.loggedAt }}",
+            "Name": "={{ $json.name }}",
+            "Phone": "={{ $json.phone }}",
+            "Raw Lead": "={{ $json.rawLead }}",
+            "Source": "={{ $json.source }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "cachedResultName": "Lead Capture Demo",
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "append",
+        "options": {
+          "cellFormat": "RAW"
+        },
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Errors"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {}
+    },
+    {
+      "id": "7f2c3531-79f6-4902-bbf0-d4dfcf89511d",
+      "name": "Email Sales Manager (Test)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1420,
+        400
+      ],
+      "parameters": {
+        "emailType": "html",
+        "message": "={{ '<h3>New lead received</h3><p><b>Name:</b> ' + $('Assign Sales Rep (Round Robin)').item.json.name + '<br><b>Company:</b> ' + ($('Assign Sales Rep (Round Robin)').item.json.company || '-') + '<br><b>Email:</b> ' + ($('Assign Sales Rep (Round Robin)').item.json.email || '-') + '<br><b>Phone:</b> ' + ($('Assign Sales Rep (Round Robin)').item.json.phone || '-') + '<br><b>Source:</b> ' + $('Assign Sales Rep (Round Robin)').item.json.source + '</p><p><b>Assigned to:</b> ' + $('Assign Sales Rep (Round Robin)').item.json.assignedTo + '</p>' }}",
+        "operation": "send",
+        "options": {
+          "appendAttribution": false
+        },
+        "resource": "message",
+        "sendTo": "sales.manager@example.com",
+        "subject": "={{ '🚀 New lead: ' + $('Assign Sales Rep (Round Robin)').item.json.name + ' → ' + $('Assign Sales Rep (Round Robin)').item.json.assignedTo }}"
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "webhookId": "00000000-0000-4000-8000-000000000007",
+      "credentials": {}
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "New Lead Form": {
+      "main": [
+        [
+          {
+            "node": "Normalize Lead Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Lead Data": {
+      "main": [
+        [
+          {
+            "node": "Check Required Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Lead Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Required Fields": {
+      "main": [
+        [
+          {
+            "node": "Assign Sales Rep (Round Robin)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assign Sales Rep (Round Robin)": {
+      "main": [
+        [
+          {
+            "node": "Save Lead to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Error Record": {
+      "main": [
+        [
+          {
+            "node": "Email Admin About Failed Lead",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Failed Lead to Errors Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Assigned Sales Rep": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Sales Manager on Slack": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Unexpected Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Email Admin About Workflow Crash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Lead to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Email Assigned Sales Rep",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Alert Sales Manager on Slack",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Email Sales Manager (Test)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Sales Manager (Test)": {
+      "main": [
+        null,
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveDataErrorExecution": "all",
+    "availableInMCP": true
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  }
+}
